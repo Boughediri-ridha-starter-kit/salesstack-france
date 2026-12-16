@@ -24,7 +24,7 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
 ]);
 
-const MAX_SIZE = 4.5 * 1024 * 1024;
+const MAX_SERVER_SIZE = 4.5 * 1024 * 1024;
 
 async function computeSha256(file: File): Promise<string> {
   const buffer = Buffer.from(await file.arrayBuffer());
@@ -59,10 +59,13 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
-    if (file.size > MAX_SIZE) {
+    if (file.size > MAX_SERVER_SIZE) {
       return Response.json(
-        { error: 'Fichier trop volumineux', code: 'FILE_TOO_LARGE' } satisfies UploadError,
-        { status: 400 }
+        {
+          error: 'Fichier trop volumineux pour un upload serveur. Utilisez l’upload client.',
+          code: 'FILE_TOO_LARGE_SERVER',
+        } satisfies UploadError,
+        { status: 413 }
       );
     }
 

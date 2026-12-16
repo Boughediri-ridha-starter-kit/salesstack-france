@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import { upload } from '@vercel/blob/client';
 
 const ALLOWED_MIME_TYPES = [
   'image/jpeg',
@@ -10,17 +11,20 @@ const ALLOWED_MIME_TYPES = [
   'application/pdf',
 ];
 
-const MAX_SIZE = 4.5 * 1024 * 1024;
+const MAX_SERVER_SIZE = 4.5 * 1024 * 1024;
+const MAX_CLIENT_SIZE = 100 * 1024 * 1024;
 
 export default function UploadForm() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [progress, setProgress] = useState(0);
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
     setSuccess(null);
+    setProgress(0);
 
     const form = e.currentTarget;
     const fileInput = form.elements.namedItem('file') as HTMLInputElement;
@@ -36,8 +40,8 @@ export default function UploadForm() {
       return;
     }
 
-    if (file.size > MAX_SIZE) {
-      setError('Fichier trop volumineux (max 4.5 Mo)');
+    if (file.size > MAX_CLIENT_SIZE) {
+      setError('Fichier trop volumineux (max 100 Mo)');
       return;
     }
 
@@ -49,27 +53,43 @@ export default function UploadForm() {
     setIsLoading(true);
 
     try {
-      const formData = new FormData();
-      formData.append('file', file);
+      if (file.size <= MAX_SERVER_SIZE) {
+        // Upload serveur pour les petits fichiers
+        const formData = new FormData();
+        formData.append('file', file);
 
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
-      });
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          body: formData,
+        });
 
-      const data = await res.json();
+        const data = await res.json();
 
-      if (!res.ok) {
-        setError(data.error || 'Erreur lors de l’upload');
-        return;
+        if (!res.ok) {
+          setError(data.error || 'Erreur lors de l’upload');
+          return;
+        }
+
+        setSuccess(`Fichier uploadé : ${data.url}`);
+      } else {
+        // Upload client pour les gros fichiers
+        const blob = await upload(file.name, file, {
+          access: 'public',
+          handleUploadUrl: '/api/upload/client-token',
+          onUploadProgress: (progressEvent) => {
+            setProgress(Math.round(progressEvent.percentage));
+          },
+        });
+
+        setSuccess(`Fichier uploadé : ${blob.url}`);
       }
 
-      setSuccess(`Fichier uploadé : ${data.url}`);
       form.reset();
-    } catch {
-      setError('Erreur réseau');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de l’upload');
     } finally {
       setIsLoading(false);
+      setProgress(0);
     }
   }
 
@@ -84,6 +104,9 @@ export default function UploadForm() {
 
       {error && <p className="text-red-600 text-sm">{error}</p>}
       {success && <p className="text-green-600 text-sm">{success}</p>}
+      {isLoading && progress > 0 && (
+        <p className="text-sm text-slate-600">Progression : {progress}%</p>
+      )}
 
       <button
         type="submit"
